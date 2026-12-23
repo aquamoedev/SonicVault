@@ -1,0 +1,6 @@
+{
+  "name": "SonicVault",
+  "description": "Subsonic & Navidrome synced music player with offline caching, synced lyrics, reorderable queue, and dual Dark/Light themes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
