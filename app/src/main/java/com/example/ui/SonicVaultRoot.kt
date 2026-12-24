@@ -111,6 +111,8 @@ fun SonicVaultRoot(viewModel: SonicViewModel) {
     val streamBitrate by viewModel.streamBitrate.collectAsStateWithLifecycle()
     val albumGridColumns by viewModel.albumGridColumns.collectAsStateWithLifecycle()
     val autoCacheLimit by viewModel.autoCacheLimit.collectAsStateWithLifecycle()
+    val bluetoothLyricsMode by viewModel.bluetoothLyricsMode.collectAsStateWithLifecycle()
+    val isBluetoothAudioConnected by viewModel.isBluetoothAudioConnected.collectAsStateWithLifecycle()
     val allServers by viewModel.allServers.collectAsStateWithLifecycle()
     val activeServer by viewModel.activeServer.collectAsStateWithLifecycle()
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
@@ -370,6 +372,8 @@ fun SonicVaultRoot(viewModel: SonicViewModel) {
                                 offlineModeOnly = offlineModeOnly,
                                 streamBitrate = streamBitrate,
                                 autoCacheLimit = autoCacheLimit,
+                                bluetoothLyricsMode = bluetoothLyricsMode,
+                                isBluetoothAudioConnected = isBluetoothAudioConnected,
                                 offlineTrackCount = offlineTracks.size,
                                 offlineBytes = offlineBytes,
                                 pendingSyncCount = pendingSyncCount,
@@ -389,6 +393,7 @@ fun SonicVaultRoot(viewModel: SonicViewModel) {
                                 onSetOfflineMode = { viewModel.setOfflineMode(it) },
                                 onSetStreamBitrate = { viewModel.setStreamBitrate(it) },
                                 onSetAutoCacheLimit = { viewModel.setAutoCacheLimit(it) },
+                                onSetBluetoothLyricsMode = { viewModel.setBluetoothLyricsMode(it) },
                                 onClearOfflineCache = { viewModel.clearActiveServerDownloads() },
                                 contentBottomPadding = miniPlayerSpace
                             )

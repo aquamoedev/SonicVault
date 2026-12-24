@@ -3,15 +3,18 @@ package com.example.playback
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.example.data.demo.DemoLibrarySeeder
 import com.example.data.local.ServerProfileEntity
 import com.example.data.local.TrackEntity
+import com.example.data.model.BluetoothLyricsMode
 import com.example.data.model.TrackLyrics
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.remote.SubsonicAuth
@@ -61,11 +64,16 @@ class PlaybackController(
     private val _state = MutableStateFlow(PlaybackState())
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
+    private val bluetoothAudioMonitor = BluetoothAudioMonitor(context)
+    val isBluetoothAudioConnected: StateFlow<Boolean> = bluetoothAudioMonitor.isBluetoothAudioConnected
+
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private var positionTickerJob: Job? = null
     private var lyricsJob: Job? = null
     private var scrobbledTrackKey: String? = null
+    private var bluetoothLyricsMode: BluetoothLyricsMode = BluetoothLyricsMode.BLUETOOTH_ONLY
+    private var lastPushedLyricSignature: String? = null
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -119,6 +127,21 @@ class PlaybackController(
 
     init {
         connectToService()
+        observeBluetoothLyricsTriggers()
+    }
+
+    private fun observeBluetoothLyricsTriggers() {
+        scope.launch {
+            prefs.bluetoothLyricsMode.collect { mode ->
+                bluetoothLyricsMode = mode
+                syncBluetoothCarLyrics()
+            }
+        }
+        scope.launch {
+            bluetoothAudioMonitor.isBluetoothAudioConnected.collect {
+                syncBluetoothCarLyrics()
+            }
+        }
     }
 
     private fun connectToService() {
@@ -140,6 +163,7 @@ class PlaybackController(
                     )
                 }
                 if (ctrl.isPlaying) startPositionTicker()
+                syncBluetoothCarLyrics(ctrl.currentPosition.coerceAtLeast(0L))
             }
         }, MoreExecutors.directExecutor())
     }
@@ -264,6 +288,7 @@ class PlaybackController(
     }
 
     fun clearQueue() {
+        clearBluetoothCarLyrics()
         _state.update {
             it.copy(
                 queue = emptyList(),
@@ -320,6 +345,7 @@ class PlaybackController(
         val clamped = positionMs.coerceAtLeast(0L)
         mediaController?.seekTo(clamped)
         _state.update { it.copy(positionMs = clamped) }
+        syncBluetoothCarLyrics(clamped)
     }
 
     fun toggleShuffle() {
@@ -347,6 +373,7 @@ class PlaybackController(
     }
 
     private fun onCurrentTrackChanged() {
+        clearBluetoothCarLyrics()
         val track = _state.value.currentTrack ?: return
         // Automatically cache played track (and refresh LRU timestamp if already cached)
         downloadManager.cacheTrackOnPlay(track)
@@ -358,6 +385,7 @@ class PlaybackController(
             _state.update { it.copy(isLoadingLyrics = true, lyrics = null) }
             val loaded = repository.fetchLyrics(track)
             _state.update { it.copy(isLoadingLyrics = false, lyrics = loaded) }
+            syncBluetoothCarLyrics()
         }
     }
 
@@ -372,10 +400,77 @@ class PlaybackController(
                         (_state.value.currentTrack?.durationSec ?: 0) * 1000L
                     )
                     _state.update { it.copy(positionMs = pos, durationMs = dur) }
+                    syncBluetoothCarLyrics(pos)
                     maybeScrobble(pos, dur)
                 }
                 delay(250L)
             }
+        }
+    }
+
+    private fun syncBluetoothCarLyrics(positionOverrideMs: Long? = null) {
+        val currentState = _state.value
+        val track = currentState.currentTrack
+        val lyrics = currentState.lyrics
+        val shouldPush = when (bluetoothLyricsMode) {
+            BluetoothLyricsMode.OFF -> false
+            BluetoothLyricsMode.ALWAYS -> true
+            BluetoothLyricsMode.BLUETOOTH_ONLY -> bluetoothAudioMonitor.isBluetoothAudioConnected.value
+        }
+
+        if (!shouldPush || track == null || lyrics == null || !lyrics.isSynced || lyrics.lines.isEmpty() || lyrics.trackId != track.id) {
+            clearBluetoothCarLyrics()
+            return
+        }
+
+        val posMs = positionOverrideMs
+            ?: mediaController?.currentPosition?.coerceAtLeast(0L)
+            ?: currentState.positionMs
+        // Slight +300ms lead offsets typical car Bluetooth AVRCP metadata display latency
+        val activeIdx = lyrics.lines.indexOfLast { (it.timestampMs ?: Long.MAX_VALUE) <= posMs + 300L }
+        val activeLine = lyrics.lines.getOrNull(activeIdx)?.text?.trim()?.takeIf { it.isNotBlank() }
+
+        val signature = "${track.id}|${activeLine.orEmpty()}"
+        if (signature == lastPushedLyricSignature) return
+        lastPushedLyricSignature = signature
+
+        sendLyricOverlay(
+            trackId = track.id,
+            lyricLine = activeLine,
+            originalTitle = track.title,
+            originalArtist = track.artistName
+        )
+    }
+
+    private fun clearBluetoothCarLyrics() {
+        if (lastPushedLyricSignature == null) return
+        lastPushedLyricSignature = null
+        sendLyricOverlay(
+            trackId = null,
+            lyricLine = null,
+            originalTitle = null,
+            originalArtist = null
+        )
+    }
+
+    private fun sendLyricOverlay(
+        trackId: String?,
+        lyricLine: String?,
+        originalTitle: String?,
+        originalArtist: String?
+    ) {
+        val ctrl = mediaController ?: return
+        val args = Bundle().apply {
+            putString(BluetoothLyricsContract.EXTRA_TRACK_ID, trackId)
+            putString(BluetoothLyricsContract.EXTRA_LYRIC_LINE, lyricLine)
+            putString(BluetoothLyricsContract.EXTRA_ORIGINAL_TITLE, originalTitle)
+            putString(BluetoothLyricsContract.EXTRA_ORIGINAL_ARTIST, originalArtist)
+        }
+        runCatching {
+            ctrl.sendCustomCommand(
+                SessionCommand(BluetoothLyricsContract.ACTION_UPDATE_LYRIC_METADATA, Bundle.EMPTY),
+                args
+            )
         }
     }
 

@@ -9,6 +9,7 @@ import com.example.data.local.ArtistEntity
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.ServerProfileEntity
 import com.example.data.local.TrackEntity
+import com.example.data.model.BluetoothLyricsMode
 import com.example.data.model.CacheSizeLimit
 import com.example.data.model.PingResult
 import com.example.data.model.StreamBitrate
@@ -63,6 +64,11 @@ class SonicViewModel(
 
     val autoCacheLimit: StateFlow<CacheSizeLimit> = prefs.autoCacheLimit
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CacheSizeLimit.GB_1)
+
+    val bluetoothLyricsMode: StateFlow<BluetoothLyricsMode> = prefs.bluetoothLyricsMode
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BluetoothLyricsMode.BLUETOOTH_ONLY)
+
+    val isBluetoothAudioConnected: StateFlow<Boolean> = playbackController.isBluetoothAudioConnected
 
     val allServers: StateFlow<List<ServerProfileEntity>> = repository.allServers
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -282,6 +288,13 @@ class SonicViewModel(
             prefs.setAutoCacheLimit(limit)
             downloadManager.enforceAutoCacheLimit()
             showToast("自动缓存上限已设为：${limit.label}")
+        }
+    }
+
+    fun setBluetoothLyricsMode(mode: BluetoothLyricsMode) {
+        viewModelScope.launch {
+            prefs.setBluetoothLyricsMode(mode)
+            showToast("蓝牙车机歌词已设为：${mode.label}")
         }
     }
 

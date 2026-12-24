@@ -36,6 +36,17 @@ enum class CacheSizeLimit(val mb: Int, val label: String) {
     }
 }
 
+enum class BluetoothLyricsMode(val key: String, val label: String) {
+    BLUETOOTH_ONLY("bluetooth_only", "仅蓝牙设备"),
+    ALWAYS("always", "始终开启"),
+    OFF("off", "关闭");
+
+    companion object {
+        fun fromKey(key: String?): BluetoothLyricsMode =
+            entries.firstOrNull { it.key == key } ?: BLUETOOTH_ONLY
+    }
+}
+
 enum class DownloadState(val value: Int) {
     NOT_DOWNLOADED(0),
     DOWNLOADING(1),

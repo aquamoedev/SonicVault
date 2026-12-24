@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.BluetoothLyricsMode
 import com.example.data.model.CacheSizeLimit
 import com.example.data.model.StreamBitrate
 import com.example.data.model.ThemeMode
@@ -25,6 +26,7 @@ class UserPreferencesRepository(private val context: Context) {
         val STREAM_BITRATE = intPreferencesKey("stream_bitrate_kbps")
         val ALBUM_GRID_COLUMNS = intPreferencesKey("album_grid_columns")
         val AUTO_CACHE_LIMIT_MB = intPreferencesKey("auto_cache_limit_mb")
+        val BLUETOOTH_LYRICS_MODE = stringPreferencesKey("bluetooth_lyrics_mode")
     }
 
     val themeMode: Flow<ThemeMode> = context.sonicDataStore.data.map { prefs ->
@@ -49,6 +51,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     val autoCacheLimit: Flow<CacheSizeLimit> = context.sonicDataStore.data.map { prefs ->
         CacheSizeLimit.fromMb(prefs[Keys.AUTO_CACHE_LIMIT_MB] ?: CacheSizeLimit.GB_1.mb)
+    }
+
+    val bluetoothLyricsMode: Flow<BluetoothLyricsMode> = context.sonicDataStore.data.map { prefs ->
+        BluetoothLyricsMode.fromKey(prefs[Keys.BLUETOOTH_LYRICS_MODE])
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
@@ -79,5 +85,9 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setAutoCacheLimit(limit: CacheSizeLimit) {
         context.sonicDataStore.edit { it[Keys.AUTO_CACHE_LIMIT_MB] = limit.mb }
+    }
+
+    suspend fun setBluetoothLyricsMode(mode: BluetoothLyricsMode) {
+        context.sonicDataStore.edit { it[Keys.BLUETOOTH_LYRICS_MODE] = mode.key }
     }
 }

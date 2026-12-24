@@ -16,11 +16,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HighQuality
@@ -46,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ServerProfileEntity
+import com.example.data.model.BluetoothLyricsMode
 import com.example.data.model.CacheSizeLimit
 import com.example.data.model.StreamBitrate
 import com.example.data.model.ThemeMode
@@ -63,6 +66,8 @@ fun SettingsScreen(
     offlineModeOnly: Boolean,
     streamBitrate: StreamBitrate,
     autoCacheLimit: CacheSizeLimit = CacheSizeLimit.GB_1,
+    bluetoothLyricsMode: BluetoothLyricsMode = BluetoothLyricsMode.BLUETOOTH_ONLY,
+    isBluetoothAudioConnected: Boolean = false,
     offlineTrackCount: Int,
     offlineBytes: Long,
     pendingSyncCount: Int,
@@ -76,6 +81,7 @@ fun SettingsScreen(
     onSetOfflineMode: (Boolean) -> Unit,
     onSetStreamBitrate: (StreamBitrate) -> Unit,
     onSetAutoCacheLimit: (CacheSizeLimit) -> Unit = {},
+    onSetBluetoothLyricsMode: (BluetoothLyricsMode) -> Unit = {},
     onClearOfflineCache: () -> Unit,
     contentBottomPadding: Dp
 ) {
@@ -428,6 +434,75 @@ fun SettingsScreen(
                         OutlinedButton(onClick = onClearOfflineCache) {
                             Text("清空")
                         }
+                    }
+                }
+            }
+        }
+
+        // 4. Bluetooth Car Head Unit Lyrics (AVRCP)
+        item(key = "bluetooth_car_lyrics_section") {
+            SettingsCard(
+                title = "蓝牙车机歌词",
+                headerAction = if (isBluetoothAudioConnected) {
+                    {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = SyncOnlineGreen.copy(alpha = 0.16f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.BluetoothAudio,
+                                    contentDescription = null,
+                                    tint = SyncOnlineGreen,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "蓝牙已连接",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SyncOnlineGreen
+                                )
+                            }
+                        }
+                    }
+                } else null
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.DirectionsCar,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "连接蓝牙车机播放时，通过蓝牙 AVRCP 实时将同步歌词推送到车机屏幕（歌词显示在曲名栏，原歌名与歌手显示在歌手栏）",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BluetoothLyricsMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = bluetoothLyricsMode == mode,
+                            onClick = { onSetBluetoothLyricsMode(mode) },
+                            label = {
+                                Text(
+                                    text = mode.label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("bluetooth_lyrics_${mode.key}")
+                        )
                     }
                 }
             }
