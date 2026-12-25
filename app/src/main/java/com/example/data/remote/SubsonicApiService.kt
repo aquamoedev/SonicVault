@@ -40,6 +40,12 @@ interface SubsonicApiService {
         @Query("id") id: String
     ): SubsonicEnvelope
 
+    @GET("rest/getMusicDirectory.view")
+    suspend fun getMusicDirectory(
+        @QueryMap auth: Map<String, String>,
+        @Query("id") id: String
+    ): SubsonicEnvelope
+
     @GET("rest/getPlaylists.view")
     suspend fun getPlaylists(@QueryMap auth: Map<String, String>): SubsonicEnvelope
 

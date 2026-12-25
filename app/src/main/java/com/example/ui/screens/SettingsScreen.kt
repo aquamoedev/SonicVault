@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -45,9 +51,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,6 +65,7 @@ import com.example.data.local.ServerProfileEntity
 import com.example.data.model.BluetoothLyricsMode
 import com.example.data.model.CacheSizeLimit
 import com.example.data.model.StreamBitrate
+import com.example.data.model.SyncStatus
 import com.example.data.model.ThemeMode
 import com.example.ui.components.formatBytes
 import com.example.ui.theme.SyncOnlineGreen
@@ -69,6 +78,7 @@ fun SettingsScreen(
     themeMode: ThemeMode,
     servers: List<ServerProfileEntity>,
     activeServer: ServerProfileEntity?,
+    syncStatus: SyncStatus = SyncStatus.Idle,
     offlineModeOnly: Boolean,
     streamBitrate: StreamBitrate,
     autoCacheLimit: CacheSizeLimit = CacheSizeLimit.GB_1,
@@ -267,6 +277,22 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
+                val isSyncing = syncStatus is SyncStatus.Syncing
+                val syncIconRotation = if (isSyncing) {
+                    val infiniteTransition = rememberInfiniteTransition(label = "settings_sync_spin")
+                    val angle by infiniteTransition.animateFloat(
+                        initialValue = 0f,
+                        targetValue = -360f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 900, easing = LinearEasing),
+                            repeatMode = RepeatMode.Restart
+                        ),
+                        label = "settings_sync_rotation"
+                    )
+                    angle
+                } else {
+                    0f
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -274,11 +300,28 @@ fun SettingsScreen(
                     if (activeServer != null) {
                         OutlinedButton(
                             onClick = onSyncNow,
-                            modifier = Modifier.weight(1f)
+                            enabled = !isSyncing,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_sync_now_button")
                         ) {
-                            Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(
+                                imageVector = Icons.Default.Sync,
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .rotate(syncIconRotation)
+                            )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (pendingSyncCount > 0) "立即同步 ($pendingSyncCount 待回写)" else "立即同步曲库")
+                            Text(
+                                text = when {
+                                    isSyncing -> "正在同步…"
+                                    pendingSyncCount > 0 -> "立即同步 ($pendingSyncCount 待回写)"
+                                    else -> "立即同步曲库"
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                     if (servers.none { it.isDemo }) {
@@ -289,6 +332,14 @@ fun SettingsScreen(
                             Text("添加示例曲库")
                         }
                     }
+                }
+                if (syncStatus is SyncStatus.Syncing) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = syncStatus.message,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }

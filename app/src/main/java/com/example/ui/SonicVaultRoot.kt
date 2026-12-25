@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.Manifest
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -131,6 +132,7 @@ fun SonicVaultRoot(viewModel: SonicViewModel) {
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val searchState by viewModel.searchState.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+    val albumLoadStates by viewModel.albumLoadStates.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
 
     val rootScope = rememberCoroutineScope()
@@ -334,8 +336,8 @@ fun SonicVaultRoot(viewModel: SonicViewModel) {
                                     val next = if (themeMode == ThemeMode.LIGHT) ThemeMode.DARK else ThemeMode.LIGHT
                                     viewModel.setThemeMode(next)
                                 },
-                                onAlbumClick = { al -> navController.navigate("album/${al.id}") },
-                                onArtistClick = { ar -> navController.navigate("artist/${ar.id}") },
+                                onAlbumClick = { al -> navController.navigate("album/${Uri.encode(al.id)}") },
+                                onArtistClick = { ar -> navController.navigate("artist/${Uri.encode(ar.id)}") },
                                 onPlayTracks = playTracksWithNotificationCheck,
                                 onToggleTrackStar = { viewModel.toggleTrackStar(it) },
                                 onDownloadTrack = { viewModel.downloadTrack(it) },
@@ -353,8 +355,8 @@ fun SonicVaultRoot(viewModel: SonicViewModel) {
                                 server = activeServer,
                                 currentPlayingTrackId = currentTrack?.id,
                                 onQueryChange = { viewModel.updateSearchQuery(it) },
-                                onAlbumClick = { al -> navController.navigate("album/${al.id}") },
-                                onArtistClick = { ar -> navController.navigate("artist/${ar.id}") },
+                                onAlbumClick = { al -> navController.navigate("album/${Uri.encode(al.id)}") },
+                                onArtistClick = { ar -> navController.navigate("artist/${Uri.encode(ar.id)}") },
                                 onPlayTracks = playTracksWithNotificationCheck,
                                 onToggleTrackStar = { viewModel.toggleTrackStar(it) },
                                 onDownloadTrack = { viewModel.downloadTrack(it) },
@@ -370,7 +372,7 @@ fun SonicVaultRoot(viewModel: SonicViewModel) {
                             PlaylistsScreen(
                                 playlists = playlists,
                                 server = activeServer,
-                                onPlaylistClick = { pl -> navController.navigate("playlist/${pl.id}") },
+                                onPlaylistClick = { pl -> navController.navigate("playlist/${Uri.encode(pl.id)}") },
                                 onCreatePlaylist = { name -> viewModel.createPlaylist(name) },
                                 contentBottomPadding = miniPlayerSpace
                             )
@@ -381,6 +383,7 @@ fun SonicVaultRoot(viewModel: SonicViewModel) {
                                 themeMode = themeMode,
                                 servers = allServers,
                                 activeServer = activeServer,
+                                syncStatus = syncStatus,
                                 offlineModeOnly = offlineModeOnly,
                                 streamBitrate = streamBitrate,
                                 autoCacheLimit = autoCacheLimit,
@@ -423,14 +426,27 @@ fun SonicVaultRoot(viewModel: SonicViewModel) {
                             val srvId = activeServer?.id.orEmpty()
                             val album by viewModel.observeAlbum(srvId, albumId).collectAsStateWithLifecycle(null)
                             val tracks by viewModel.observeAlbumTracks(srvId, albumId).collectAsStateWithLifecycle(emptyList())
+                            val loadState = albumLoadStates[albumId]
+                            val resolvedArtistId = album?.artistId?.takeIf { it.isNotBlank() }
+                                ?: tracks.firstOrNull { it.artistId.isNotBlank() }?.artistId
+                                ?: artists.firstOrNull {
+                                    val target = album?.artistName.orEmpty()
+                                    target.isNotBlank() && it.name.equals(target, ignoreCase = true)
+                                }?.id
 
                             AlbumDetailScreen(
+                                albumId = albumId,
                                 album = album,
                                 tracks = tracks,
+                                isLoadingTracks = loadState?.isLoading == true || loadState?.hasLoaded != true,
+                                loadError = loadState?.errorMessage,
                                 server = activeServer,
                                 currentPlayingTrackId = currentTrack?.id,
                                 onBack = { navController.popBackStack() },
                                 onRefreshAlbum = { viewModel.loadAlbumTracksIfNeeded(albumId) },
+                                onArtistClick = resolvedArtistId?.let { targetArtistId ->
+                                    { navController.navigate("artist/${Uri.encode(targetArtistId)}") }
+                                },
                                 onToggleAlbumStar = { viewModel.toggleAlbumStar(it) },
                                 onPlayTracks = playTracksWithNotificationCheck,
                                 onDownloadAlbum = { list, name -> viewModel.downloadTracks(list, name) },
@@ -454,11 +470,13 @@ fun SonicVaultRoot(viewModel: SonicViewModel) {
                             val artistAlbums by viewModel.observeArtistAlbums(srvId, artistId).collectAsStateWithLifecycle(emptyList())
 
                             ArtistDetailScreen(
+                                artistId = artistId,
                                 artist = artist,
                                 albums = artistAlbums,
                                 server = activeServer,
                                 onBack = { navController.popBackStack() },
-                                onAlbumClick = { al -> navController.navigate("album/${al.id}") },
+                                onRefreshArtist = { viewModel.loadArtistDetailIfNeeded(artistId) },
+                                onAlbumClick = { al -> navController.navigate("album/${Uri.encode(al.id)}") },
                                 contentBottomPadding = miniPlayerSpace
                             )
                         }

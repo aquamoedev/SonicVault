@@ -45,6 +45,12 @@ data class SearchUiState(
     val isRemoteSearching: Boolean = false
 )
 
+data class AlbumLoadState(
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+    val hasLoaded: Boolean = false
+)
+
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class SonicViewModel(
     private val repository: SubsonicRepository,
@@ -186,6 +192,9 @@ class SonicViewModel(
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    private val _albumLoadStates = MutableStateFlow<Map<String, AlbumLoadState>>(emptyMap())
+    val albumLoadStates: StateFlow<Map<String, AlbumLoadState>> = _albumLoadStates.asStateFlow()
+
     private val _searchQuery = MutableStateFlow("")
     private val _isRemoteSearching = MutableStateFlow(false)
 
@@ -264,9 +273,43 @@ class SonicViewModel(
         repository.observePlaylistTracks(serverId, playlistId)
 
     fun loadAlbumTracksIfNeeded(albumId: String) {
+        if (albumId.isBlank()) return
+        viewModelScope.launch {
+            val server = activeServer.value
+            if (server == null) {
+                _albumLoadStates.value = _albumLoadStates.value + (
+                    albumId to AlbumLoadState(
+                        isLoading = false,
+                        errorMessage = "当前未选择服务器",
+                        hasLoaded = true
+                    )
+                )
+                return@launch
+            }
+            val prev = _albumLoadStates.value[albumId]
+            _albumLoadStates.value = _albumLoadStates.value + (
+                albumId to AlbumLoadState(
+                    isLoading = true,
+                    errorMessage = null,
+                    hasLoaded = prev?.hasLoaded == true
+                )
+            )
+            val result = repository.syncAlbumDetail(server, albumId)
+            _albumLoadStates.value = _albumLoadStates.value + (
+                albumId to AlbumLoadState(
+                    isLoading = false,
+                    errorMessage = result.exceptionOrNull()?.localizedMessage,
+                    hasLoaded = true
+                )
+            )
+        }
+    }
+
+    fun loadArtistDetailIfNeeded(artistId: String) {
+        if (artistId.isBlank()) return
         viewModelScope.launch {
             val server = activeServer.value ?: return@launch
-            repository.syncAlbumDetail(server, albumId)
+            repository.syncArtistDetail(server, artistId)
         }
     }
 
@@ -279,8 +322,18 @@ class SonicViewModel(
 
     // ---- Sync & Servers ----
     fun syncNow() {
+        if (syncStatus.value is SyncStatus.Syncing) return
         viewModelScope.launch {
-            repository.syncActiveServer()
+            val result = repository.syncActiveServer()
+            result.onSuccess {
+                val summary = (repository.syncStatus.value as? SyncStatus.Success)?.summary
+                showToast(summary ?: "曲库同步完成")
+            }.onFailure { err ->
+                val errorText = (repository.syncStatus.value as? SyncStatus.Error)?.message
+                    ?: err.localizedMessage
+                    ?: "曲库同步失败，请检查网络连接"
+                showToast(errorText)
+            }
         }
     }
 

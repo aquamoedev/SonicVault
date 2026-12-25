@@ -44,8 +44,28 @@ interface LibraryDao {
     @Query("SELECT * FROM artists WHERE serverId = :serverId ORDER BY name COLLATE NOCASE ASC")
     fun observeArtists(serverId: String): Flow<List<ArtistEntity>>
 
+    @Query("SELECT * FROM artists WHERE serverId = :serverId")
+    suspend fun getArtistsByServer(serverId: String): List<ArtistEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertArtists(artists: List<ArtistEntity>)
+
+    @Query("DELETE FROM artists WHERE serverId = :serverId AND id IN (:ids)")
+    suspend fun deleteArtistsByIds(serverId: String, ids: List<String>)
+
+    @Transaction
+    suspend fun reconcileArtists(serverId: String, syncedArtists: List<ArtistEntity>) {
+        if (syncedArtists.isNotEmpty()) {
+            upsertArtists(syncedArtists)
+        }
+        val syncedIds = syncedArtists.mapTo(HashSet(syncedArtists.size)) { it.id }
+        val staleIds = getArtistsByServer(serverId)
+            .map { it.id }
+            .filterNot { it in syncedIds }
+        staleIds.chunked(500).forEach { chunk ->
+            deleteArtistsByIds(serverId, chunk)
+        }
+    }
 
     @Query("UPDATE artists SET isStarred = :starred WHERE serverId = :serverId AND id = :artistId")
     suspend fun updateArtistStarred(serverId: String, artistId: String, starred: Boolean)
@@ -71,6 +91,27 @@ interface LibraryDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAlbums(albums: List<AlbumEntity>)
+
+    @Query("DELETE FROM albums WHERE serverId = :serverId AND id IN (:ids)")
+    suspend fun deleteAlbumsByIds(serverId: String, ids: List<String>)
+
+    @Query("DELETE FROM tracks WHERE serverId = :serverId AND albumId IN (:albumIds) AND downloadState != 2")
+    suspend fun deleteUncachedTracksByAlbumIds(serverId: String, albumIds: List<String>)
+
+    @Transaction
+    suspend fun reconcileAlbums(serverId: String, syncedAlbums: List<AlbumEntity>) {
+        if (syncedAlbums.isNotEmpty()) {
+            upsertAlbums(syncedAlbums)
+        }
+        val syncedIds = syncedAlbums.mapTo(HashSet(syncedAlbums.size)) { it.id }
+        val staleIds = getAlbumsByServer(serverId)
+            .map { it.id }
+            .filterNot { it in syncedIds }
+        staleIds.chunked(500).forEach { chunk ->
+            deleteAlbumsByIds(serverId, chunk)
+            deleteUncachedTracksByAlbumIds(serverId, chunk)
+        }
+    }
 
     @Query("UPDATE albums SET isStarred = :starred WHERE serverId = :serverId AND id = :albumId")
     suspend fun updateAlbumStarred(serverId: String, albumId: String, starred: Boolean)
@@ -156,6 +197,9 @@ interface LibraryDao {
     )
     fun observePlaylistTracks(serverId: String, playlistId: String): Flow<List<TrackEntity>>
 
+    @Query("SELECT * FROM playlists WHERE serverId = :serverId")
+    suspend fun getPlaylistsByServer(serverId: String): List<PlaylistEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPlaylists(playlists: List<PlaylistEntity>)
 
@@ -165,8 +209,29 @@ interface LibraryDao {
     @Query("DELETE FROM playlists WHERE serverId = :serverId AND id = :playlistId")
     suspend fun deletePlaylist(serverId: String, playlistId: String)
 
+    @Query("DELETE FROM playlists WHERE serverId = :serverId AND id IN (:ids)")
+    suspend fun deletePlaylistsByIds(serverId: String, ids: List<String>)
+
     @Query("DELETE FROM playlist_tracks WHERE serverId = :serverId AND playlistId = :playlistId")
     suspend fun clearPlaylistTracks(serverId: String, playlistId: String)
+
+    @Query("DELETE FROM playlist_tracks WHERE serverId = :serverId AND playlistId IN (:playlistIds)")
+    suspend fun deletePlaylistRefsByPlaylistIds(serverId: String, playlistIds: List<String>)
+
+    @Transaction
+    suspend fun reconcilePlaylists(serverId: String, syncedPlaylists: List<PlaylistEntity>) {
+        if (syncedPlaylists.isNotEmpty()) {
+            upsertPlaylists(syncedPlaylists)
+        }
+        val syncedIds = syncedPlaylists.mapTo(HashSet(syncedPlaylists.size)) { it.id }
+        val staleIds = getPlaylistsByServer(serverId)
+            .map { it.id }
+            .filterNot { it in syncedIds }
+        staleIds.chunked(500).forEach { chunk ->
+            deletePlaylistRefsByPlaylistIds(serverId, chunk)
+            deletePlaylistsByIds(serverId, chunk)
+        }
+    }
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPlaylistTrackRefs(refs: List<PlaylistTrackCrossRef>)

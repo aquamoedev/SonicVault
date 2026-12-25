@@ -250,10 +250,11 @@ class SubsonicRepository(
             val starredResp = runCatching { api.getStarred2(auth()).response?.starred2 }.getOrNull()
             val starredArtistIds = starredResp?.artist?.map { it.id }?.toSet().orEmpty()
             val starredAlbumIds = starredResp?.album?.map { it.id }?.toSet().orEmpty()
-            val starredSongIds = starredResp?.song?.map { it.id }?.toSet().orEmpty()
+            val starredSongIds = starredResp?.song?.mapNotNull { it.id?.takeIf { id -> id.isNotBlank() } }?.toSet().orEmpty()
 
             // 4. Fetch artists
-            val artistsResp = api.getArtists(auth()).response?.artists
+            val artistsApiResp = api.getArtists(auth()).response
+            val artistsResp = artistsApiResp?.artists
             val artistEntities = artistsResp?.index.orEmpty().flatMap { idx ->
                 idx.artist.orEmpty().map { dto ->
                     ArtistEntity(
@@ -266,7 +267,9 @@ class SubsonicRepository(
                     )
                 }
             }
-            if (artistEntities.isNotEmpty()) {
+            if (artistsApiResp?.status == "ok") {
+                libraryDao.reconcileArtists(server.id, artistEntities)
+            } else if (artistEntities.isNotEmpty()) {
                 libraryDao.upsertArtists(artistEntities)
             }
 
@@ -305,12 +308,20 @@ class SubsonicRepository(
             frequentDtos.forEach(::mergeAlbumDto)
             var offset = 0
             val pageSize = 200
-            while (offset < 1000) {
-                val page = api.getAlbumList2(auth(), type = "alphabeticalByName", size = pageSize, offset = offset)
-                    .response?.albumList2?.album.orEmpty()
+            var albumListingComplete = true
+            while (offset < 50_000) {
+                val pageResp = api.getAlbumList2(auth(), type = "alphabeticalByName", size = pageSize, offset = offset).response
+                if (pageResp == null || pageResp.status != "ok") {
+                    albumListingComplete = false
+                    break
+                }
+                val page = pageResp.albumList2?.album.orEmpty()
                 page.forEach(::mergeAlbumDto)
                 if (page.size < pageSize) break
                 offset += pageSize
+                if (offset >= 50_000) {
+                    albumListingComplete = false
+                }
             }
             starredResp?.album?.forEach(::mergeAlbumDto)
 
@@ -334,7 +345,9 @@ class SubsonicRepository(
                     playCount = maxOf(dto.playCount ?: 0, existing?.playCount ?: 0)
                 )
             }
-            if (albumEntities.isNotEmpty()) {
+            if (albumListingComplete) {
+                libraryDao.reconcileAlbums(server.id, albumEntities)
+            } else if (albumEntities.isNotEmpty()) {
                 libraryDao.upsertAlbums(albumEntities)
             }
 
@@ -348,18 +361,25 @@ class SubsonicRepository(
             for (album in albumEntities.take(12)) {
                 runCatching {
                     val detail = api.getAlbum(auth(), album.id).response?.album
-                    val songs = detail?.song.orEmpty()
+                    val songs = detail?.song.orEmpty().filter { !it.id.isNullOrBlank() && it.isDir != true }
                     if (songs.isNotEmpty()) {
-                        upsertTracksPreservingDownloads(server.id, songs, starredSongIds)
+                        upsertTracksPreservingDownloads(
+                            serverId = server.id,
+                            dtos = songs,
+                            starredIds = starredSongIds,
+                            forcedAlbumId = album.id,
+                            forcedAlbumName = detail?.name?.takeIf { it.isNotBlank() }
+                                ?: detail?.title?.takeIf { it.isNotBlank() }
+                                ?: album.name
+                        )
                     }
                 }
             }
 
             // 8. Sync playlists
             _syncStatus.value = SyncStatus.Syncing("正在同步云端歌单…")
-            val playlistsDtos = runCatching {
-                api.getPlaylists(auth()).response?.playlists?.playlist.orEmpty()
-            }.getOrDefault(emptyList())
+            val playlistsApiResp = runCatching { api.getPlaylists(auth()).response }.getOrNull()
+            val playlistsDtos = playlistsApiResp?.playlists?.playlist.orEmpty()
             val playlistEntities = playlistsDtos.map { dto ->
                 PlaylistEntity(
                     serverId = server.id,
@@ -372,7 +392,9 @@ class SubsonicRepository(
                     changedAt = dto.changed.orEmpty()
                 )
             }
-            if (playlistEntities.isNotEmpty()) {
+            if (playlistsApiResp?.status == "ok") {
+                libraryDao.reconcilePlaylists(server.id, playlistEntities)
+            } else if (playlistEntities.isNotEmpty()) {
                 libraryDao.upsertPlaylists(playlistEntities)
             }
 
@@ -395,15 +417,132 @@ class SubsonicRepository(
         }
     }
 
-    suspend fun syncAlbumDetail(server: ServerProfileEntity, albumId: String) = withContext(Dispatchers.IO) {
-        if (server.isDemo || prefs.offlineModeOnly.first()) return@withContext
+    suspend fun syncAlbumDetail(server: ServerProfileEntity, albumId: String): Result<Int> = withContext(Dispatchers.IO) {
+        if (albumId.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("无效的专辑 ID"))
+        }
+        val cachedTracks = libraryDao.getTracksByAlbum(server.id, albumId)
+        if (server.isDemo) {
+            return@withContext Result.success(cachedTracks.size)
+        }
+        if (prefs.offlineModeOnly.first()) {
+            return@withContext if (cachedTracks.isNotEmpty()) {
+                Result.success(cachedTracks.size)
+            } else {
+                Result.failure(IllegalStateException("当前处于仅离线模式，暂无本地缓存曲目"))
+            }
+        }
+
+        try {
+            val api = clientFactory.createFor(server)
+            val auth = { SubsonicAuth.createAuthParams(server.username, server.password, server.useLegacyAuth).queryMap }
+
+            var resolvedAlbumName: String? = null
+            var errorMessage: String? = null
+            var songs: List<SubsonicTrackDto> = emptyList()
+
+            val albumResp = runCatching { api.getAlbum(auth(), albumId).response }.getOrElse { err ->
+                errorMessage = err.localizedMessage
+                null
+            }
+            if (albumResp != null) {
+                val detail = albumResp.album
+                resolvedAlbumName = detail?.name?.takeIf { it.isNotBlank() } ?: detail?.title?.takeIf { it.isNotBlank() }
+                songs = detail?.song.orEmpty().filter { !it.id.isNullOrBlank() && it.isDir != true }
+                if (songs.isEmpty() && albumResp.status != "ok") {
+                    errorMessage = albumResp.error?.message ?: "服务器未能返回专辑详情"
+                }
+            }
+
+            // Fallback to getMusicDirectory for folder-based Subsonic/Gonic/Airsonic album IDs
+            if (songs.isEmpty()) {
+                val dirResp = runCatching { api.getMusicDirectory(auth(), albumId).response }.getOrNull()
+                val dir = dirResp?.directory
+                if (resolvedAlbumName.isNullOrBlank()) {
+                    resolvedAlbumName = dir?.name?.takeIf { it.isNotBlank() }
+                }
+                val dirSongs = dir?.child.orEmpty().filter { !it.id.isNullOrBlank() && it.isDir != true }
+                if (dirSongs.isNotEmpty()) {
+                    songs = dirSongs
+                    errorMessage = null
+                } else if (errorMessage == null && dirResp != null && dirResp.status != "ok") {
+                    errorMessage = dirResp.error?.message
+                }
+            }
+
+            if (songs.isNotEmpty()) {
+                upsertTracksPreservingDownloads(
+                    serverId = server.id,
+                    dtos = songs,
+                    starredIds = emptySet(),
+                    forcedAlbumId = albumId,
+                    forcedAlbumName = resolvedAlbumName
+                )
+                return@withContext Result.success(songs.size)
+            }
+
+            if (cachedTracks.isNotEmpty()) {
+                return@withContext Result.success(cachedTracks.size)
+            }
+            if (!errorMessage.isNullOrBlank()) {
+                return@withContext Result.failure(IllegalStateException(errorMessage))
+            }
+            Result.success(0)
+        } catch (e: Exception) {
+            if (cachedTracks.isNotEmpty()) {
+                Result.success(cachedTracks.size)
+            } else {
+                Result.failure(e)
+            }
+        }
+    }
+
+    suspend fun syncArtistDetail(server: ServerProfileEntity, artistId: String) = withContext(Dispatchers.IO) {
+        if (artistId.isBlank() || server.isDemo || prefs.offlineModeOnly.first()) return@withContext
         runCatching {
             val api = clientFactory.createFor(server)
             val auth = SubsonicAuth.createAuthParams(server.username, server.password, server.useLegacyAuth).queryMap
-            val detail = api.getAlbum(auth, albumId).response?.album ?: return@withContext
-            val songs = detail.song.orEmpty()
-            if (songs.isNotEmpty()) {
-                upsertTracksPreservingDownloads(server.id, songs, emptySet())
+            val detail = api.getArtist(auth, artistId).response?.artist ?: return@withContext
+            val resolvedArtistId = detail.id.ifBlank { artistId }
+            val resolvedArtistName = detail.name
+            if (resolvedArtistName.isNotBlank()) {
+                libraryDao.upsertArtists(
+                    listOf(
+                        ArtistEntity(
+                            serverId = server.id,
+                            id = resolvedArtistId,
+                            name = resolvedArtistName,
+                            albumCount = detail.albumCount.takeIf { it > 0 } ?: detail.album.orEmpty().size,
+                            coverArtId = detail.coverArt,
+                            isStarred = !detail.starred.isNullOrBlank()
+                        )
+                    )
+                )
+            }
+            val artistAlbumDtos = detail.album.orEmpty()
+            if (artistAlbumDtos.isNotEmpty()) {
+                val existingById = libraryDao.getAlbumsByServer(server.id).associateBy { it.id }
+                val entities = artistAlbumDtos.mapIndexed { idx, dto ->
+                    val existing = existingById[dto.id]
+                    AlbumEntity(
+                        serverId = server.id,
+                        id = dto.id,
+                        name = dto.name.ifBlank { dto.title.orEmpty() },
+                        artistId = dto.artistId?.takeIf { it.isNotBlank() } ?: resolvedArtistId,
+                        artistName = dto.artist?.takeIf { it.isNotBlank() } ?: resolvedArtistName,
+                        year = dto.year ?: existing?.year,
+                        genre = dto.genre ?: existing?.genre,
+                        songCount = dto.songCount.takeIf { it > 0 } ?: existing?.songCount ?: 0,
+                        durationSec = dto.duration.takeIf { it > 0 } ?: existing?.durationSec ?: 0,
+                        coverArtId = dto.coverArt ?: existing?.coverArtId,
+                        isStarred = !dto.starred.isNullOrBlank() || (existing?.isStarred == true),
+                        isRecent = existing?.isRecent == true,
+                        syncedOrder = existing?.syncedOrder ?: (2000 + idx),
+                        createdAt = dto.created?.takeIf { it.isNotBlank() } ?: existing?.createdAt.orEmpty(),
+                        playCount = maxOf(dto.playCount ?: 0, existing?.playCount ?: 0)
+                    )
+                }
+                libraryDao.upsertAlbums(entities)
             }
         }
     }
@@ -414,12 +553,12 @@ class SubsonicRepository(
             val api = clientFactory.createFor(server)
             val auth = SubsonicAuth.createAuthParams(server.username, server.password, server.useLegacyAuth).queryMap
             val detail = api.getPlaylist(auth, playlistId).response?.playlist ?: return@withContext
-            val songs = detail.entry.orEmpty()
+            val songs = detail.entry.orEmpty().filter { !it.id.isNullOrBlank() && it.isDir != true }
             if (songs.isNotEmpty()) {
                 upsertTracksPreservingDownloads(server.id, songs, emptySet())
             }
             val refs = songs.mapIndexed { index, dto ->
-                PlaylistTrackCrossRef(server.id, playlistId, dto.id, index)
+                PlaylistTrackCrossRef(server.id, playlistId, dto.id.orEmpty(), index)
             }
             libraryDao.replacePlaylistTracks(server.id, playlistId, refs)
             val resolvedCount = if (detail.songCount > 0) detail.songCount else songs.size
@@ -767,27 +906,39 @@ class SubsonicRepository(
     private suspend fun upsertTracksPreservingDownloads(
         serverId: String,
         dtos: List<SubsonicTrackDto>,
-        starredIds: Set<String>
+        starredIds: Set<String>,
+        forcedAlbumId: String? = null,
+        forcedAlbumName: String? = null
     ) {
-        val existingMap = libraryDao.getTracksByIds(serverId, dtos.map { it.id }).associateBy { it.id }
-        val entities = dtos.map { dto ->
-            val old = existingMap[dto.id]
+        val validDtos = dtos.filter { !it.id.isNullOrBlank() && it.isDir != true }
+        if (validDtos.isEmpty()) return
+        val ids = validDtos.map { it.id!! }
+        val existingMap = libraryDao.getTracksByIds(serverId, ids).associateBy { it.id }
+        val entities = validDtos.map { dto ->
+            val trackId = dto.id!!
+            val old = existingMap[trackId]
+            val resolvedAlbumId = forcedAlbumId?.takeIf { it.isNotBlank() }
+                ?: dto.albumId?.takeIf { it.isNotBlank() }
+                ?: old?.albumId.orEmpty()
+            val resolvedAlbumName = dto.album?.takeIf { it.isNotBlank() }
+                ?: forcedAlbumName?.takeIf { it.isNotBlank() }
+                ?: old?.albumName.orEmpty()
             TrackEntity(
                 serverId = serverId,
-                id = dto.id,
-                albumId = dto.albumId.orEmpty(),
-                artistId = dto.artistId.orEmpty(),
-                title = dto.title,
-                albumName = dto.album.orEmpty(),
-                artistName = dto.artist.orEmpty(),
-                trackNumber = dto.track ?: 0,
-                discNumber = dto.discNumber ?: 1,
-                durationSec = dto.duration ?: 0,
-                bitRate = dto.bitRate,
-                suffix = dto.suffix,
-                sizeBytes = dto.size ?: 0L,
-                coverArtId = dto.coverArt,
-                isStarred = !dto.starred.isNullOrBlank() || dto.id in starredIds,
+                id = trackId,
+                albumId = resolvedAlbumId,
+                artistId = dto.artistId?.takeIf { it.isNotBlank() } ?: old?.artistId.orEmpty(),
+                title = dto.title?.takeIf { it.isNotBlank() } ?: old?.title ?: "未知曲目",
+                albumName = resolvedAlbumName,
+                artistName = dto.artist?.takeIf { it.isNotBlank() } ?: old?.artistName.orEmpty(),
+                trackNumber = dto.track ?: old?.trackNumber ?: 0,
+                discNumber = dto.discNumber ?: old?.discNumber ?: 1,
+                durationSec = dto.duration ?: old?.durationSec ?: 0,
+                bitRate = dto.bitRate ?: old?.bitRate,
+                suffix = dto.suffix ?: old?.suffix,
+                sizeBytes = dto.size ?: old?.sizeBytes ?: 0L,
+                coverArtId = dto.coverArt ?: old?.coverArtId,
+                isStarred = !dto.starred.isNullOrBlank() || trackId in starredIds,
                 playCount = maxOf(dto.playCount ?: 0, old?.playCount ?: 0),
                 downloadState = old?.downloadState ?: DownloadState.NOT_DOWNLOADED.value,
                 downloadProgress = old?.downloadProgress ?: 0f,

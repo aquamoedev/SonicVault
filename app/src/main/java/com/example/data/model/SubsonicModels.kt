@@ -115,6 +115,7 @@ data class SubsonicResponse(
     val artists: SubsonicArtistsWrapper? = null,
     val artist: SubsonicArtistDetail? = null,
     val album: SubsonicAlbumDetail? = null,
+    val directory: SubsonicDirectory? = null,
     val playlists: SubsonicPlaylistsWrapper? = null,
     val playlist: SubsonicPlaylistDetail? = null,
     val starred2: SubsonicStarred2? = null,
@@ -125,8 +126,8 @@ data class SubsonicResponse(
 
 @JsonClass(generateAdapter = true)
 data class SubsonicError(
-    val code: Int = 0,
-    val message: String = ""
+    val code: Int? = null,
+    val message: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -153,17 +154,25 @@ data class SubsonicAlbumDto(
 
 @JsonClass(generateAdapter = true)
 data class SubsonicAlbumDetail(
-    val id: String = "",
-    val name: String = "",
+    val id: String? = null,
+    val name: String? = null,
+    val title: String? = null,
     val artist: String? = null,
     val artistId: String? = null,
     val coverArt: String? = null,
-    val songCount: Int = 0,
-    val duration: Int = 0,
+    val songCount: Int? = null,
+    val duration: Int? = null,
     val year: Int? = null,
     val genre: String? = null,
     val starred: String? = null,
     val song: List<SubsonicTrackDto>? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class SubsonicDirectory(
+    val id: String? = null,
+    val name: String? = null,
+    val child: List<SubsonicTrackDto>? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -198,8 +207,9 @@ data class SubsonicArtistDetail(
 
 @JsonClass(generateAdapter = true)
 data class SubsonicTrackDto(
-    val id: String = "",
-    val title: String = "",
+    val id: String? = null,
+    val title: String? = null,
+    val isDir: Boolean? = null,
     val album: String? = null,
     val albumId: String? = null,
     val artist: String? = null,

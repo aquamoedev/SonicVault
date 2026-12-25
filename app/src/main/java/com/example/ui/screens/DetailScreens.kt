@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,26 +19,34 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -55,12 +64,16 @@ import com.example.ui.theme.HeartFavoriteRed
 
 @Composable
 fun AlbumDetailScreen(
+    albumId: String,
     album: AlbumEntity?,
     tracks: List<TrackEntity>,
+    isLoadingTracks: Boolean = false,
+    loadError: String? = null,
     server: ServerProfileEntity?,
     currentPlayingTrackId: String?,
     onBack: () -> Unit,
     onRefreshAlbum: () -> Unit,
+    onArtistClick: (() -> Unit)? = null,
     onToggleAlbumStar: (AlbumEntity) -> Unit,
     onPlayTracks: (List<TrackEntity>, Int) -> Unit,
     onDownloadAlbum: (List<TrackEntity>, String) -> Unit,
@@ -72,7 +85,7 @@ fun AlbumDetailScreen(
     onAddTrackToPlaylist: (TrackEntity) -> Unit,
     contentBottomPadding: Dp
 ) {
-    LaunchedEffect(album?.id) {
+    LaunchedEffect(server?.id, albumId) {
         onRefreshAlbum()
     }
 
@@ -145,13 +158,41 @@ fun AlbumDetailScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = album?.artistName.orEmpty().ifBlank { "未知艺人" },
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            val artistLabel = album?.artistName.orEmpty().ifBlank { "未知艺人" }
+                            if (onArtistClick != null) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(onClick = onArtistClick)
+                                        .padding(vertical = 2.dp)
+                                        .testTag("album_artist_button")
+                                ) {
+                                    Text(
+                                        text = artistLabel,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = "查看艺人详情",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = artistLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = buildString {
@@ -203,13 +244,73 @@ fun AlbumDetailScreen(
         }
 
         if (tracks.isEmpty()) {
-            item(key = "album_tracks_loading") {
-                Text(
-                    text = "正在加载专辑曲目…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(24.dp)
-                )
+            item(key = "album_tracks_status") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    when {
+                        isLoadingTracks -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(28.dp),
+                                strokeWidth = 2.5.dp
+                            )
+                            Text(
+                                text = "正在加载专辑曲目…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        !loadError.isNullOrBlank() -> {
+                            Icon(
+                                imageVector = Icons.Default.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Text(
+                                text = "加载专辑曲目失败：$loadError",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            OutlinedButton(
+                                onClick = onRefreshAlbum,
+                                modifier = Modifier.testTag("album_retry_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("重新加载")
+                            }
+                        }
+                        else -> {
+                            Text(
+                                text = "该专辑暂无曲目",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = onRefreshAlbum,
+                                modifier = Modifier.testTag("album_retry_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("重新加载")
+                            }
+                        }
+                    }
+                }
             }
         } else {
             itemsIndexed(tracks, key = { _, t -> t.id }) { index, track ->
@@ -234,13 +335,25 @@ fun AlbumDetailScreen(
 
 @Composable
 fun ArtistDetailScreen(
+    artistId: String = "",
     artist: ArtistEntity?,
     albums: List<AlbumEntity>,
     server: ServerProfileEntity?,
     onBack: () -> Unit,
+    onRefreshArtist: () -> Unit = {},
     onAlbumClick: (AlbumEntity) -> Unit,
     contentBottomPadding: Dp
 ) {
+    LaunchedEffect(server?.id, artistId) {
+        if (artistId.isNotBlank()) {
+            onRefreshArtist()
+        }
+    }
+
+    val displayName = artist?.name?.takeIf { it.isNotBlank() }
+        ?: albums.firstOrNull { it.artistName.isNotBlank() }?.artistName
+        ?: "艺人详情"
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = contentBottomPadding + 28.dp)
@@ -258,15 +371,15 @@ fun ArtistDetailScreen(
                 ) {
                     SonicArtwork(
                         server = server,
-                        coverArtId = artist?.coverArtId,
-                        contentDescription = artist?.name,
+                        coverArtId = artist?.coverArtId ?: albums.firstOrNull()?.coverArtId,
+                        contentDescription = displayName,
                         cornerRadius = 40.dp,
                         modifier = Modifier.size(80.dp)
                     )
                     Spacer(modifier = Modifier.width(16.dp))
                     Column {
                         Text(
-                            text = artist?.name ?: "艺人详情",
+                            text = displayName,
                             style = MaterialTheme.typography.headlineSmall
                         )
                         Text(
