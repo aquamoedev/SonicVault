@@ -58,22 +58,26 @@ object DemoLibrarySeeder {
             AlbumEntity(
                 serverId = DEMO_SERVER_ID, id = "al_1", name = "Obsidian Resonance",
                 artistId = "ar_1", artistName = "Klangwerk Ensemble", year = 2025, genre = "Ambient Jazz",
-                songCount = 3, durationSec = 108, coverArtId = "demo_cover_amber", isStarred = true, isRecent = true, syncedOrder = 0
+                songCount = 3, durationSec = 108, coverArtId = "demo_cover_amber", isStarred = true, isRecent = true, syncedOrder = 0,
+                createdAt = "2025-11-18T10:00:00Z", playCount = 22
             ),
             AlbumEntity(
                 serverId = DEMO_SERVER_ID, id = "al_2", name = "Tokyo After Rain",
                 artistId = "ar_2", artistName = "Sora Takahashi", year = 2024, genre = "Lo-Fi Piano",
-                songCount = 3, durationSec = 102, coverArtId = "demo_cover_teal", isStarred = true, isRecent = true, syncedOrder = 1
+                songCount = 3, durationSec = 102, coverArtId = "demo_cover_teal", isStarred = true, isRecent = true, syncedOrder = 1,
+                createdAt = "2025-07-04T14:30:00Z", playCount = 42
             ),
             AlbumEntity(
                 serverId = DEMO_SERVER_ID, id = "al_3", name = "Warm Tape Sessions",
                 artistId = "ar_3", artistName = "Velvet Analog", year = 2026, genre = "Indie Soul",
-                songCount = 2, durationSec = 72, coverArtId = "demo_cover_coral", isStarred = false, isRecent = true, syncedOrder = 2
+                songCount = 2, durationSec = 72, coverArtId = "demo_cover_coral", isStarred = false, isRecent = true, syncedOrder = 2,
+                createdAt = "2026-03-22T09:15:00Z", playCount = 11
             ),
             AlbumEntity(
                 serverId = DEMO_SERVER_ID, id = "al_4", name = "Nordic Light",
                 artistId = "ar_4", artistName = "Nora & The Echoes", year = 2023, genre = "Chamber Pop",
-                songCount = 2, durationSec = 68, coverArtId = "demo_cover_indigo", isStarred = false, isRecent = false, syncedOrder = 3
+                songCount = 2, durationSec = 68, coverArtId = "demo_cover_indigo", isStarred = false, isRecent = false, syncedOrder = 3,
+                createdAt = "2024-02-10T18:45:00Z", playCount = 7
             )
         )
         libraryDao.upsertAlbums(albums)

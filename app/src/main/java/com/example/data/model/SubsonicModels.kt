@@ -47,6 +47,17 @@ enum class BluetoothLyricsMode(val key: String, val label: String) {
     }
 }
 
+enum class AlbumSortOrder(val key: String, val label: String) {
+    NAME("name", "名称"),
+    DATE_ADDED("date_added", "加入时间"),
+    PLAY_COUNT("play_count", "收听次数");
+
+    companion object {
+        fun fromKey(key: String?): AlbumSortOrder =
+            entries.firstOrNull { it.key == key } ?: NAME
+    }
+}
+
 enum class DownloadState(val value: Int) {
     NOT_DOWNLOADED(0),
     DOWNLOADING(1),
@@ -136,7 +147,8 @@ data class SubsonicAlbumDto(
     val year: Int? = null,
     val genre: String? = null,
     val starred: String? = null,
-    val created: String? = null
+    val created: String? = null,
+    val playCount: Int? = null
 )
 
 @JsonClass(generateAdapter = true)

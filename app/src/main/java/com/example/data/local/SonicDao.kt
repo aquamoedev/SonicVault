@@ -66,11 +66,17 @@ interface LibraryDao {
     @Query("SELECT * FROM albums WHERE serverId = :serverId AND id = :albumId LIMIT 1")
     fun observeAlbum(serverId: String, albumId: String): Flow<AlbumEntity?>
 
+    @Query("SELECT * FROM albums WHERE serverId = :serverId")
+    suspend fun getAlbumsByServer(serverId: String): List<AlbumEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAlbums(albums: List<AlbumEntity>)
 
     @Query("UPDATE albums SET isStarred = :starred WHERE serverId = :serverId AND id = :albumId")
     suspend fun updateAlbumStarred(serverId: String, albumId: String, starred: Boolean)
+
+    @Query("UPDATE albums SET playCount = playCount + 1 WHERE serverId = :serverId AND id = :albumId")
+    suspend fun incrementAlbumPlayCount(serverId: String, albumId: String)
 
     // ---- Tracks ----
     @Query("SELECT * FROM tracks WHERE serverId = :serverId ORDER BY albumName COLLATE NOCASE ASC, discNumber ASC, trackNumber ASC")

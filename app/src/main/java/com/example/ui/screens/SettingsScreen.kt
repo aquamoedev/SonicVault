@@ -27,6 +27,9 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.FilledTonalButton
@@ -36,10 +39,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -67,6 +73,8 @@ fun SettingsScreen(
     streamBitrate: StreamBitrate,
     autoCacheLimit: CacheSizeLimit = CacheSizeLimit.GB_1,
     bluetoothLyricsMode: BluetoothLyricsMode = BluetoothLyricsMode.BLUETOOTH_ONLY,
+    bluetoothLyricsOffsetMs: Int = 1000,
+    lyricsKeepScreenOn: Boolean = true,
     isBluetoothAudioConnected: Boolean = false,
     offlineTrackCount: Int,
     offlineBytes: Long,
@@ -82,6 +90,8 @@ fun SettingsScreen(
     onSetStreamBitrate: (StreamBitrate) -> Unit,
     onSetAutoCacheLimit: (CacheSizeLimit) -> Unit = {},
     onSetBluetoothLyricsMode: (BluetoothLyricsMode) -> Unit = {},
+    onSetBluetoothLyricsOffsetMs: (Int) -> Unit = {},
+    onSetLyricsKeepScreenOn: (Boolean) -> Unit = {},
     onClearOfflineCache: () -> Unit,
     contentBottomPadding: Dp
 ) {
@@ -439,10 +449,10 @@ fun SettingsScreen(
             }
         }
 
-        // 4. Bluetooth Car Head Unit Lyrics (AVRCP)
+        // 4. Lyrics Display & Bluetooth Car Head Unit Lyrics (AVRCP)
         item(key = "bluetooth_car_lyrics_section") {
             SettingsCard(
-                title = "蓝牙车机歌词",
+                title = "歌词与蓝牙车机",
                 headerAction = if (isBluetoothAudioConnected) {
                     {
                         Surface(
@@ -470,6 +480,42 @@ fun SettingsScreen(
                     }
                 } else null
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lyrics,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text("歌词界面保持屏幕常亮", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "打开全屏歌词时防止自动息屏，退出后恢复正常",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = lyricsKeepScreenOn,
+                        onCheckedChange = onSetLyricsKeepScreenOn,
+                        modifier = Modifier.testTag("lyrics_keep_screen_on_switch")
+                    )
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 12.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Default.DirectionsCar,
@@ -477,11 +523,14 @@ fun SettingsScreen(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = "连接蓝牙车机播放时，通过蓝牙 AVRCP 实时将同步歌词推送到车机屏幕（歌词显示在曲名栏，原歌名与歌手显示在歌手栏）",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column {
+                        Text("蓝牙车机歌词推送", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "通过蓝牙 AVRCP 实时将同步歌词推送到车机曲名栏，歌手栏保留原歌名与歌手",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
@@ -502,6 +551,116 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("bluetooth_lyrics_${mode.key}")
+                        )
+                    }
+                }
+
+                if (bluetoothLyricsMode != BluetoothLyricsMode.OFF) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    val offsetLabel = when {
+                        bluetoothLyricsOffsetMs > 0 ->
+                            "提前 ${String.format(Locale.US, "%.1f", bluetoothLyricsOffsetMs / 1000f)} 秒"
+                        bluetoothLyricsOffsetMs < 0 ->
+                            "延后 ${String.format(Locale.US, "%.1f", -bluetoothLyricsOffsetMs / 1000f)} 秒"
+                        else -> "无偏移 (0.0 秒)"
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "车机歌词时间补偿",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                        }
+                        Text(
+                            text = offsetLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.testTag("bluetooth_lyrics_offset_value")
+                        )
+                    }
+                    Text(
+                        text = "车机显示滞后时调为“提前”，显示偏快时调为“延后”",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = {
+                                onSetBluetoothLyricsOffsetMs((bluetoothLyricsOffsetMs - 100).coerceAtLeast(-3000))
+                            },
+                            enabled = bluetoothLyricsOffsetMs > -3000,
+                            modifier = Modifier.testTag("bluetooth_lyrics_offset_delay")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Remove,
+                                contentDescription = "延后 0.1 秒",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Slider(
+                            value = bluetoothLyricsOffsetMs.toFloat(),
+                            onValueChange = { raw ->
+                                val snapped = ((raw / 100f).roundToInt() * 100).coerceIn(-3000, 3000)
+                                onSetBluetoothLyricsOffsetMs(snapped)
+                            },
+                            valueRange = -3000f..3000f,
+                            steps = 59,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("bluetooth_lyrics_offset_slider")
+                        )
+                        IconButton(
+                            onClick = {
+                                onSetBluetoothLyricsOffsetMs((bluetoothLyricsOffsetMs + 100).coerceAtMost(3000))
+                            },
+                            enabled = bluetoothLyricsOffsetMs < 3000,
+                            modifier = Modifier.testTag("bluetooth_lyrics_offset_advance")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "提前 0.1 秒",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "延后 3.0 秒",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (bluetoothLyricsOffsetMs != 0) {
+                            TextButton(
+                                onClick = { onSetBluetoothLyricsOffsetMs(0) },
+                                modifier = Modifier.testTag("bluetooth_lyrics_offset_reset")
+                            ) {
+                                Text("归零", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        Text(
+                            text = "提前 3.0 秒",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }

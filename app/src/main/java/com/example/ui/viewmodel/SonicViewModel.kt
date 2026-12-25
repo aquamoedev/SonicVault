@@ -9,6 +9,7 @@ import com.example.data.local.ArtistEntity
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.ServerProfileEntity
 import com.example.data.local.TrackEntity
+import com.example.data.model.AlbumSortOrder
 import com.example.data.model.BluetoothLyricsMode
 import com.example.data.model.CacheSizeLimit
 import com.example.data.model.PingResult
@@ -20,6 +21,8 @@ import com.example.data.repository.SubsonicRepository
 import com.example.playback.OfflineDownloadManager
 import com.example.playback.PlaybackController
 import com.example.playback.PlaybackState
+import java.text.Collator
+import java.util.Locale
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
@@ -62,11 +65,20 @@ class SonicViewModel(
     val albumGridColumns: StateFlow<Int> = prefs.albumGridColumns
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 2)
 
+    val albumSortOrder: StateFlow<AlbumSortOrder> = prefs.albumSortOrder
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AlbumSortOrder.NAME)
+
     val autoCacheLimit: StateFlow<CacheSizeLimit> = prefs.autoCacheLimit
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CacheSizeLimit.GB_1)
 
     val bluetoothLyricsMode: StateFlow<BluetoothLyricsMode> = prefs.bluetoothLyricsMode
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BluetoothLyricsMode.BLUETOOTH_ONLY)
+
+    val bluetoothLyricsOffsetMs: StateFlow<Int> = prefs.bluetoothLyricsOffsetMs
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 1000)
+
+    val lyricsKeepScreenOn: StateFlow<Boolean> = prefs.lyricsKeepScreenOn
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     val isBluetoothAudioConnected: StateFlow<Boolean> = playbackController.isBluetoothAudioConnected
 
@@ -98,6 +110,67 @@ class SonicViewModel(
 
     val allTracks: StateFlow<List<TrackEntity>> = repository.allTracks
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val sortedAlbums: StateFlow<List<AlbumEntity>> = combine(
+        albums,
+        allTracks,
+        albumSortOrder
+    ) { albumList, tracks, sortOrder ->
+        val collator = Collator.getInstance(Locale.getDefault()).apply {
+            strength = Collator.PRIMARY
+        }
+        when (sortOrder) {
+            AlbumSortOrder.NAME -> albumList.sortedWith(
+                Comparator { a, b ->
+                    val nameCmp = collator.compare(a.name, b.name)
+                    if (nameCmp != 0) nameCmp else collator.compare(a.artistName, b.artistName)
+                }
+            )
+            AlbumSortOrder.DATE_ADDED -> albumList.sortedWith(
+                Comparator { a, b ->
+                    val aHas = a.createdAt.isNotBlank()
+                    val bHas = b.createdAt.isNotBlank()
+                    when {
+                        aHas && bHas -> {
+                            val cmp = b.createdAt.compareTo(a.createdAt)
+                            if (cmp != 0) cmp else collator.compare(a.name, b.name)
+                        }
+                        aHas != bHas -> if (aHas) -1 else 1
+                        else -> {
+                            val yearCmp = (b.year ?: 0).compareTo(a.year ?: 0)
+                            if (yearCmp != 0) yearCmp
+                            else {
+                                val syncCmp = a.syncedOrder.compareTo(b.syncedOrder)
+                                if (syncCmp != 0) syncCmp else collator.compare(a.name, b.name)
+                            }
+                        }
+                    }
+                }
+            )
+            AlbumSortOrder.PLAY_COUNT -> {
+                val trackPlayByAlbum = tracks
+                    .filter { it.albumId.isNotBlank() }
+                    .groupBy { it.albumId }
+                    .mapValues { (_, list) -> list.sumOf { it.playCount } }
+                albumList.sortedWith(
+                    Comparator { a, b ->
+                        val aPlays = maxOf(a.playCount, trackPlayByAlbum[a.id] ?: 0)
+                        val bPlays = maxOf(b.playCount, trackPlayByAlbum[b.id] ?: 0)
+                        val playCmp = bPlays.compareTo(aPlays)
+                        if (playCmp != 0) playCmp
+                        else {
+                            val recentCmp = b.isRecent.compareTo(a.isRecent)
+                            if (recentCmp != 0) recentCmp
+                            else {
+                                val createdCmp = b.createdAt.compareTo(a.createdAt)
+                                if (createdCmp != 0) createdCmp else collator.compare(a.name, b.name)
+                            }
+                        }
+                    }
+                )
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val offlineTracks: StateFlow<List<TrackEntity>> = repository.offlineTracks
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -269,6 +342,10 @@ class SonicViewModel(
         viewModelScope.launch { prefs.setAlbumGridColumns(columns) }
     }
 
+    fun setAlbumSortOrder(order: AlbumSortOrder) {
+        viewModelScope.launch { prefs.setAlbumSortOrder(order) }
+    }
+
     fun setOfflineMode(enabled: Boolean) {
         viewModelScope.launch {
             prefs.setOfflineModeOnly(enabled)
@@ -295,6 +372,18 @@ class SonicViewModel(
         viewModelScope.launch {
             prefs.setBluetoothLyricsMode(mode)
             showToast("蓝牙车机歌词已设为：${mode.label}")
+        }
+    }
+
+    fun setBluetoothLyricsOffsetMs(offsetMs: Int) {
+        viewModelScope.launch {
+            prefs.setBluetoothLyricsOffsetMs(offsetMs)
+        }
+    }
+
+    fun setLyricsKeepScreenOn(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setLyricsKeepScreenOn(enabled)
         }
     }
 
@@ -351,7 +440,8 @@ class SonicViewModel(
     fun addTrackToPlaylist(playlistId: String, playlistName: String, track: TrackEntity) {
         viewModelScope.launch {
             repository.addTrackToPlaylist(playlistId, track)
-            showToast("已添加到「$playlistName」")
+                .onSuccess { showToast("已添加到「$playlistName」") }
+                .onFailure { showToast(it.localizedMessage ?: "添加到歌单失败") }
         }
     }
 

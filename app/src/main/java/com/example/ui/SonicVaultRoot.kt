@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -110,15 +111,18 @@ fun SonicVaultRoot(viewModel: SonicViewModel) {
     val offlineModeOnly by viewModel.offlineModeOnly.collectAsStateWithLifecycle()
     val streamBitrate by viewModel.streamBitrate.collectAsStateWithLifecycle()
     val albumGridColumns by viewModel.albumGridColumns.collectAsStateWithLifecycle()
+    val albumSortOrder by viewModel.albumSortOrder.collectAsStateWithLifecycle()
     val autoCacheLimit by viewModel.autoCacheLimit.collectAsStateWithLifecycle()
     val bluetoothLyricsMode by viewModel.bluetoothLyricsMode.collectAsStateWithLifecycle()
+    val bluetoothLyricsOffsetMs by viewModel.bluetoothLyricsOffsetMs.collectAsStateWithLifecycle()
+    val lyricsKeepScreenOn by viewModel.lyricsKeepScreenOn.collectAsStateWithLifecycle()
     val isBluetoothAudioConnected by viewModel.isBluetoothAudioConnected.collectAsStateWithLifecycle()
     val allServers by viewModel.allServers.collectAsStateWithLifecycle()
     val activeServer by viewModel.activeServer.collectAsStateWithLifecycle()
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
     val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
     val artists by viewModel.artists.collectAsStateWithLifecycle()
-    val albums by viewModel.albums.collectAsStateWithLifecycle()
+    val albums by viewModel.sortedAlbums.collectAsStateWithLifecycle()
     val recentAlbums by viewModel.recentAlbums.collectAsStateWithLifecycle()
     val starredAlbums by viewModel.starredAlbums.collectAsStateWithLifecycle()
     val starredTracks by viewModel.starredTracks.collectAsStateWithLifecycle()
@@ -133,6 +137,7 @@ fun SonicVaultRoot(viewModel: SonicViewModel) {
     val nowPlayingProgress = remember { Animatable(0f) }
     var isDraggingNowPlaying by remember { mutableStateOf(false) }
     var lastNowPlayingDragDelta by remember { mutableFloatStateOf(0f) }
+    var libraryScrollToTopTrigger by remember { mutableIntStateOf(0) }
 
     var showServerSwitcher by remember { mutableStateOf(false) }
     var showServerEditor by remember { mutableStateOf(false) }
@@ -170,10 +175,14 @@ fun SonicVaultRoot(viewModel: SonicViewModel) {
     val miniPlayerSpace = if (currentTrack != null) 82.dp else 12.dp
 
     val navigateTab: (String) -> Unit = { route ->
-        navController.navigate(route) {
-            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-            launchSingleTop = true
-            restoreState = true
+        if (route == ROUTE_LIBRARY && currentRoute == ROUTE_LIBRARY) {
+            libraryScrollToTopTrigger++
+        } else {
+            navController.navigate(route) {
+                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
         }
     }
 
@@ -311,6 +320,9 @@ fun SonicVaultRoot(viewModel: SonicViewModel) {
                                 currentPlayingTrackId = currentTrack?.id,
                                 albumGridColumns = albumGridColumns,
                                 onSetAlbumGridColumns = { viewModel.setAlbumGridColumns(it) },
+                                albumSortOrder = albumSortOrder,
+                                onSetAlbumSortOrder = { viewModel.setAlbumSortOrder(it) },
+                                scrollToTopTrigger = libraryScrollToTopTrigger,
                                 onOpenServerSwitcher = { showServerSwitcher = true },
                                 onAddServer = {
                                     editingServer = null
@@ -373,6 +385,8 @@ fun SonicVaultRoot(viewModel: SonicViewModel) {
                                 streamBitrate = streamBitrate,
                                 autoCacheLimit = autoCacheLimit,
                                 bluetoothLyricsMode = bluetoothLyricsMode,
+                                bluetoothLyricsOffsetMs = bluetoothLyricsOffsetMs,
+                                lyricsKeepScreenOn = lyricsKeepScreenOn,
                                 isBluetoothAudioConnected = isBluetoothAudioConnected,
                                 offlineTrackCount = offlineTracks.size,
                                 offlineBytes = offlineBytes,
@@ -394,6 +408,8 @@ fun SonicVaultRoot(viewModel: SonicViewModel) {
                                 onSetStreamBitrate = { viewModel.setStreamBitrate(it) },
                                 onSetAutoCacheLimit = { viewModel.setAutoCacheLimit(it) },
                                 onSetBluetoothLyricsMode = { viewModel.setBluetoothLyricsMode(it) },
+                                onSetBluetoothLyricsOffsetMs = { viewModel.setBluetoothLyricsOffsetMs(it) },
+                                onSetLyricsKeepScreenOn = { viewModel.setLyricsKeepScreenOn(it) },
                                 onClearOfflineCache = { viewModel.clearActiveServerDownloads() },
                                 contentBottomPadding = miniPlayerSpace
                             )
@@ -540,7 +556,8 @@ fun SonicVaultRoot(viewModel: SonicViewModel) {
                     onSaveQueueAsPlaylist = { name -> viewModel.saveCurrentQueueAsPlaylist(name) },
                     onDismissDragDelta = handleNowPlayingDragDelta,
                     onDismissDragEnd = { handleNowPlayingDragEnd(false) },
-                    isInteractiveExpanded = playerProgress > 0.05f
+                    isInteractiveExpanded = playerProgress > 0.05f,
+                    lyricsKeepScreenOn = lyricsKeepScreenOn
                 )
             }
         }

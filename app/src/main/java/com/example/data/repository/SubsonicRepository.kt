@@ -270,27 +270,52 @@ class SubsonicRepository(
                 libraryDao.upsertArtists(artistEntities)
             }
 
-            // 5. Fetch recent & alphabetical albums
+            // 5. Fetch recent, newest, frequent & alphabetical albums
             _syncStatus.value = SyncStatus.Syncing("正在同步专辑曲库…")
+            val existingAlbumsById = libraryDao.getAlbumsByServer(server.id).associateBy { it.id }
+
             val recentDtos = runCatching {
                 api.getAlbumList2(auth(), type = "recent", size = 30, offset = 0).response?.albumList2?.album.orEmpty()
             }.getOrDefault(emptyList())
             val recentIds = recentDtos.map { it.id }.toSet()
 
+            val newestDtos = runCatching {
+                api.getAlbumList2(auth(), type = "newest", size = 100, offset = 0).response?.albumList2?.album.orEmpty()
+            }.getOrDefault(emptyList())
+
+            val frequentDtos = runCatching {
+                api.getAlbumList2(auth(), type = "frequent", size = 100, offset = 0).response?.albumList2?.album.orEmpty()
+            }.getOrDefault(emptyList())
+
             val allAlbumDtos = linkedMapOf<String, SubsonicAlbumDto>()
-            recentDtos.forEach { allAlbumDtos[it.id] = it }
+            fun mergeAlbumDto(dto: SubsonicAlbumDto) {
+                val prev = allAlbumDtos[dto.id]
+                if (prev == null) {
+                    allAlbumDtos[dto.id] = dto
+                } else {
+                    allAlbumDtos[dto.id] = prev.copy(
+                        created = prev.created?.takeIf { it.isNotBlank() } ?: dto.created,
+                        playCount = maxOf(prev.playCount ?: 0, dto.playCount ?: 0).takeIf { it > 0 } ?: prev.playCount ?: dto.playCount,
+                        starred = prev.starred?.takeIf { it.isNotBlank() } ?: dto.starred
+                    )
+                }
+            }
+            recentDtos.forEach(::mergeAlbumDto)
+            newestDtos.forEach(::mergeAlbumDto)
+            frequentDtos.forEach(::mergeAlbumDto)
             var offset = 0
             val pageSize = 200
             while (offset < 1000) {
                 val page = api.getAlbumList2(auth(), type = "alphabeticalByName", size = pageSize, offset = offset)
                     .response?.albumList2?.album.orEmpty()
-                page.forEach { dto -> allAlbumDtos.putIfAbsent(dto.id, dto) }
+                page.forEach(::mergeAlbumDto)
                 if (page.size < pageSize) break
                 offset += pageSize
             }
-            starredResp?.album?.forEach { allAlbumDtos.putIfAbsent(it.id, it) }
+            starredResp?.album?.forEach(::mergeAlbumDto)
 
             val albumEntities = allAlbumDtos.values.mapIndexed { index, dto ->
+                val existing = existingAlbumsById[dto.id]
                 AlbumEntity(
                     serverId = server.id,
                     id = dto.id,
@@ -304,7 +329,9 @@ class SubsonicRepository(
                     coverArtId = dto.coverArt,
                     isStarred = !dto.starred.isNullOrBlank() || dto.id in starredAlbumIds,
                     isRecent = dto.id in recentIds,
-                    syncedOrder = index
+                    syncedOrder = index,
+                    createdAt = dto.created?.takeIf { it.isNotBlank() } ?: existing?.createdAt.orEmpty(),
+                    playCount = maxOf(dto.playCount ?: 0, existing?.playCount ?: 0)
                 )
             }
             if (albumEntities.isNotEmpty()) {
@@ -395,15 +422,17 @@ class SubsonicRepository(
                 PlaylistTrackCrossRef(server.id, playlistId, dto.id, index)
             }
             libraryDao.replacePlaylistTracks(server.id, playlistId, refs)
+            val resolvedCount = if (detail.songCount > 0) detail.songCount else songs.size
+            val resolvedDuration = if (detail.duration > 0) detail.duration else songs.sumOf { it.duration ?: 0 }
             libraryDao.upsertPlaylist(
                 PlaylistEntity(
                     serverId = server.id,
                     id = detail.id,
                     name = detail.name,
                     comment = detail.comment.orEmpty(),
-                    songCount = detail.songCount,
-                    durationSec = detail.duration,
-                    coverArtId = detail.coverArt,
+                    songCount = resolvedCount,
+                    durationSec = resolvedDuration,
+                    coverArtId = detail.coverArt ?: songs.firstOrNull()?.coverArt,
                     changedAt = detail.changed.orEmpty()
                 )
             )
@@ -421,11 +450,25 @@ class SubsonicRepository(
                 ArtistEntity(server.id, dto.id, dto.name, dto.albumCount, dto.coverArt, !dto.starred.isNullOrBlank())
             }?.takeIf { it.isNotEmpty() }?.let { libraryDao.upsertArtists(it) }
 
+            val existingAlbumsById = libraryDao.getAlbumsByServer(server.id).associateBy { it.id }
             result.album?.mapIndexed { idx, dto ->
+                val existing = existingAlbumsById[dto.id]
                 AlbumEntity(
-                    server.id, dto.id, dto.name.ifBlank { dto.title.orEmpty() },
-                    dto.artistId.orEmpty(), dto.artist.orEmpty(), dto.year, dto.genre,
-                    dto.songCount, dto.duration, dto.coverArt, !dto.starred.isNullOrBlank(), false, 1000 + idx
+                    serverId = server.id,
+                    id = dto.id,
+                    name = dto.name.ifBlank { dto.title.orEmpty() },
+                    artistId = dto.artistId.orEmpty(),
+                    artistName = dto.artist.orEmpty(),
+                    year = dto.year,
+                    genre = dto.genre,
+                    songCount = dto.songCount,
+                    durationSec = dto.duration,
+                    coverArtId = dto.coverArt,
+                    isStarred = !dto.starred.isNullOrBlank() || (existing?.isStarred == true),
+                    isRecent = existing?.isRecent == true,
+                    syncedOrder = existing?.syncedOrder ?: (1000 + idx),
+                    createdAt = dto.created?.takeIf { it.isNotBlank() } ?: existing?.createdAt.orEmpty(),
+                    playCount = maxOf(dto.playCount ?: 0, existing?.playCount ?: 0)
                 )
             }?.takeIf { it.isNotEmpty() }?.let { libraryDao.upsertAlbums(it) }
 
@@ -510,7 +553,7 @@ class SubsonicRepository(
                         serverId = server.id,
                         id = playlistId,
                         name = created?.name ?: cleanName,
-                        songCount = created?.songCount ?: initialTrackIds.size,
+                        songCount = maxOf(created?.songCount ?: 0, initialTrackIds.size),
                         durationSec = created?.duration ?: 0,
                         coverArtId = created?.coverArt
                     )
@@ -521,6 +564,9 @@ class SubsonicRepository(
                             playlistId,
                             initialTrackIds.mapIndexed { idx, tid -> PlaylistTrackCrossRef(server.id, playlistId, tid, idx) }
                         )
+                    }
+                    if (created?.id != null) {
+                        syncPlaylistDetail(server, created.id)
                     }
                     Result.success(entity)
                 } else {
@@ -533,24 +579,47 @@ class SubsonicRepository(
 
     suspend fun addTrackToPlaylist(playlistId: String, track: TrackEntity): Result<Unit> = withContext(Dispatchers.IO) {
         val server = serverDao.getServerById(track.serverId) ?: return@withContext Result.failure(IllegalStateException("无服务器"))
+
+        // Ensure the track exists in local DB so INNER JOIN playlist queries never drop it
+        if (libraryDao.getTrackById(server.id, track.id) == null) {
+            libraryDao.upsertTracks(listOf(track))
+        }
+
         val existingTracks = libraryDao.observePlaylistTracks(server.id, playlistId).first()
+        val pl = libraryDao.observePlaylist(server.id, playlistId).first()
         val updatedIds = existingTracks.map { it.id } + track.id
         libraryDao.replacePlaylistTracks(
             server.id,
             playlistId,
             updatedIds.mapIndexed { idx, tid -> PlaylistTrackCrossRef(server.id, playlistId, tid, idx) }
         )
-        val pl = libraryDao.observePlaylist(server.id, playlistId).first()
         if (pl != null) {
-            libraryDao.upsertPlaylist(pl.copy(songCount = updatedIds.size, durationSec = pl.durationSec + track.durationSec))
+            val optimisticCount = maxOf(pl.songCount + 1, updatedIds.size)
+            libraryDao.upsertPlaylist(
+                pl.copy(
+                    songCount = optimisticCount,
+                    durationSec = pl.durationSec + track.durationSec,
+                    coverArtId = pl.coverArtId ?: track.coverArtId
+                )
+            )
         }
         if (server.isDemo) return@withContext Result.success(Unit)
 
-        runCatching {
+        try {
             val api = clientFactory.createFor(server)
             val auth = SubsonicAuth.createAuthParams(server.username, server.password, server.useLegacyAuth).queryMap
-            api.updatePlaylist(auth, playlistId = playlistId, songIdsToAdd = listOf(track.id))
-            Unit
+            val resp = api.updatePlaylist(auth, playlistId = playlistId, songIdsToAdd = listOf(track.id)).response
+            if (resp?.status == "ok") {
+                // Pull authoritative playlist entries & songCount from server
+                syncPlaylistDetail(server, playlistId)
+                Result.success(Unit)
+            } else {
+                // Restore authoritative server state on rejection
+                syncPlaylistDetail(server, playlistId)
+                Result.failure(IllegalStateException(resp?.error?.message ?: "添加到歌单失败"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
@@ -580,6 +649,7 @@ class SubsonicRepository(
                 val api = clientFactory.createFor(server)
                 val auth = SubsonicAuth.createAuthParams(server.username, server.password, server.useLegacyAuth).queryMap
                 api.updatePlaylist(auth, playlistId = playlistId, songIndicesToRemove = listOf(position))
+                syncPlaylistDetail(server, playlistId)
                 Unit
             }
         }
@@ -609,6 +679,9 @@ class SubsonicRepository(
 
     suspend fun scrobbleTrack(track: TrackEntity) = withContext(Dispatchers.IO) {
         libraryDao.incrementPlayCount(track.serverId, track.id)
+        if (track.albumId.isNotBlank()) {
+            libraryDao.incrementAlbumPlayCount(track.serverId, track.albumId)
+        }
         val server = serverDao.getServerById(track.serverId) ?: return@withContext
         if (server.isDemo) return@withContext
         val now = System.currentTimeMillis()

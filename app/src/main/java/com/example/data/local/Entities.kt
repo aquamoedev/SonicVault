@@ -52,7 +52,9 @@ data class AlbumEntity(
     val coverArtId: String? = null,
     val isStarred: Boolean = false,
     val isRecent: Boolean = false,
-    val syncedOrder: Int = 0
+    val syncedOrder: Int = 0,
+    val createdAt: String = "",
+    val playCount: Int = 0
 )
 
 @Entity(

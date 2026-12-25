@@ -73,6 +73,7 @@ class PlaybackController(
     private var lyricsJob: Job? = null
     private var scrobbledTrackKey: String? = null
     private var bluetoothLyricsMode: BluetoothLyricsMode = BluetoothLyricsMode.BLUETOOTH_ONLY
+    private var bluetoothLyricsOffsetMs: Int = 1000
     private var lastPushedLyricSignature: String? = null
 
     private val playerListener = object : Player.Listener {
@@ -134,6 +135,12 @@ class PlaybackController(
         scope.launch {
             prefs.bluetoothLyricsMode.collect { mode ->
                 bluetoothLyricsMode = mode
+                syncBluetoothCarLyrics()
+            }
+        }
+        scope.launch {
+            prefs.bluetoothLyricsOffsetMs.collect { offsetMs ->
+                bluetoothLyricsOffsetMs = offsetMs
                 syncBluetoothCarLyrics()
             }
         }
@@ -426,8 +433,9 @@ class PlaybackController(
         val posMs = positionOverrideMs
             ?: mediaController?.currentPosition?.coerceAtLeast(0L)
             ?: currentState.positionMs
-        // Slight +300ms lead offsets typical car Bluetooth AVRCP metadata display latency
-        val activeIdx = lyrics.lines.indexOfLast { (it.timestampMs ?: Long.MAX_VALUE) <= posMs + 300L }
+        // Positive offset advances lyrics earlier to offset car Bluetooth AVRCP lag; negative delays lyrics.
+        val effectivePosMs = (posMs + bluetoothLyricsOffsetMs.toLong()).coerceAtLeast(0L)
+        val activeIdx = lyrics.lines.indexOfLast { (it.timestampMs ?: Long.MAX_VALUE) <= effectivePosMs }
         val activeLine = lyrics.lines.getOrNull(activeIdx)?.text?.trim()?.takeIf { it.isNotBlank() }
 
         val signature = "${track.id}|${activeLine.orEmpty()}"

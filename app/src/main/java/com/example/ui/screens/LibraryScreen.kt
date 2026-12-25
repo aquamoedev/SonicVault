@@ -22,11 +22,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GridView
@@ -34,6 +38,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ViewModule
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -44,9 +50,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,6 +74,7 @@ import com.example.data.local.AlbumEntity
 import com.example.data.local.ArtistEntity
 import com.example.data.local.ServerProfileEntity
 import com.example.data.local.TrackEntity
+import com.example.data.model.AlbumSortOrder
 import com.example.data.model.SyncStatus
 import com.example.data.model.ThemeMode
 import com.example.ui.components.SonicArtwork
@@ -96,6 +106,9 @@ fun LibraryScreen(
     currentPlayingTrackId: String?,
     albumGridColumns: Int = 2,
     onSetAlbumGridColumns: (Int) -> Unit = {},
+    albumSortOrder: AlbumSortOrder = AlbumSortOrder.NAME,
+    onSetAlbumSortOrder: (AlbumSortOrder) -> Unit = {},
+    scrollToTopTrigger: Int = 0,
     onOpenServerSwitcher: () -> Unit,
     onAddServer: () -> Unit,
     onEnableDemo: () -> Unit,
@@ -114,6 +127,16 @@ fun LibraryScreen(
     modifier: Modifier = Modifier
 ) {
     var selectedFilter by rememberSaveable { mutableStateOf(LibraryFilter.ALBUMS) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(scrollToTopTrigger) {
+        if (scrollToTopTrigger > 0) {
+            if (listState.firstVisibleItemIndex > 12) {
+                listState.scrollToItem(10)
+            }
+            listState.animateScrollToItem(0)
+        }
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         Spacer(modifier = Modifier.height(6.dp))
@@ -175,6 +198,7 @@ fun LibraryScreen(
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = contentBottomPadding + 24.dp)
         ) {
@@ -285,18 +309,90 @@ fun LibraryScreen(
                         }
 
                         item(key = "albums_size_bar") {
+                            var sortMenuExpanded by remember { mutableStateOf(false) }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 20.dp, end = 12.dp, bottom = 4.dp),
+                                    .padding(start = 16.dp, end = 12.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = "共 ${albums.size} 张专辑",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Box {
+                                    Surface(
+                                        onClick = { sortMenuExpanded = true },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                        ),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("album_sort_button")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                                contentDescription = "专辑排序",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = albumSortOrder.label,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Default.ArrowDropDown,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+
+                                    DropdownMenu(
+                                        expanded = sortMenuExpanded,
+                                        onDismissRequest = { sortMenuExpanded = false }
+                                    ) {
+                                        AlbumSortOrder.entries.forEach { order ->
+                                            val isSelected = order == albumSortOrder
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = order.label,
+                                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                                        color = if (isSelected) {
+                                                            MaterialTheme.colorScheme.primary
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurface
+                                                        }
+                                                    )
+                                                },
+                                                trailingIcon = if (isSelected) {
+                                                    {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Check,
+                                                            contentDescription = "已选中",
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                } else null,
+                                                onClick = {
+                                                    onSetAlbumSortOrder(order)
+                                                    sortMenuExpanded = false
+                                                },
+                                                modifier = Modifier.testTag("album_sort_${order.key}")
+                                            )
+                                        }
+                                    }
+                                }
+
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -342,7 +438,10 @@ fun LibraryScreen(
                         }
 
                         val rows = albums.chunked(cols)
-                        itemsIndexed(rows, key = { idx, _ -> "album_row_${cols}_$idx" }) { _, rowAlbums ->
+                        itemsIndexed(
+                            rows,
+                            key = { idx, row -> "album_row_${albumSortOrder.key}_${cols}_${row.first().id}_$idx" }
+                        ) { _, rowAlbums ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

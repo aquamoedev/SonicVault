@@ -77,6 +77,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -98,6 +99,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -148,11 +150,25 @@ fun NowPlayingScreen(
     onSwipeSkipPrevious: () -> Unit = onSkipPrevious,
     onDismissDragDelta: (Float) -> Unit = {},
     onDismissDragEnd: () -> Unit = {},
-    isInteractiveExpanded: Boolean = true
+    isInteractiveExpanded: Boolean = true,
+    lyricsKeepScreenOn: Boolean = true
 ) {
     val track = playbackState.currentTrack
     var showFullLyrics by remember { mutableStateOf(false) }
     var showSaveQueueDialog by remember { mutableStateOf(false) }
+
+    val hostView = LocalView.current
+    val keepAwakeActive = isInteractiveExpanded && showFullLyrics && lyricsKeepScreenOn
+    DisposableEffect(hostView, keepAwakeActive) {
+        if (keepAwakeActive) {
+            hostView.keepScreenOn = true
+        }
+        onDispose {
+            if (keepAwakeActive) {
+                hostView.keepScreenOn = false
+            }
+        }
+    }
 
     val scope = rememberCoroutineScope()
     val queueOpenProgress = remember { Animatable(0f) }
